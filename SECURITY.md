@@ -1,0 +1,29 @@
+# KubeDeck security model
+
+## Credentials: what happens and what does not
+| Concern | Design |
+|---|---|
+| Who authenticates to EKS? | Your **local `kubectl`**, which runs your **local `aws eks get-token`** (the standard kubeconfig exec plugin), using `~/.aws` on your machine. |
+| Does KubeDeck read AWS keys / profiles? | **No.** It never opens `~/.aws`. It forwards only the profile/region *name* env vars to the local CLI. No AWS access-key variables are forwarded. |
+| Is the kubeconfig copied or stored? | **No.** It is read in place by kubectl. KubeDeck stores only file *paths* (`config.json`, mode 0600) in its app-data folder. `kubectl config view` is run without `--raw`, so certs/tokens are redacted before we ever see them. |
+| Encryption in transit | kubectl ↔ API server is TLS (kubectl's own stack). KubeDeck makes **no network connections of its own**; the webview CSP is `connect-src ipc:` only; no updater, no telemetry, no HTTP plugin. |
+| Encryption at rest | KubeDeck holds no secrets at rest. Your kubeconfig / `~/.aws` live where they already do – enable **FileVault** and keep kubeconfig at `chmod 600` (the app warns if not). EKS exec-plugin kubeconfigs contain no long-lived token. |
+| Secret values | Stripped in the backend from all list responses (and `last-applied` annotations). Only an explicit "Reveal values" click fetches them, shown in memory only, never logged or written. Secrets are never offered as editable YAML. |
+
+## Hardening in the code
+- **Zero SDK/HTTP crates.** Rust deps: `tauri`, `serde`, `serde_json`, `portable-pty` (+ their transitive deps). `deny.toml` fails the audit if `reqwest/hyper/openssl/rustls/kube/aws-*` ever appear.
+- **Malicious-kubeconfig defence.** Before running kubectl, the exec plugin is checked against an allow-list: `aws eks get-token` only (no other aws subcommand/flag), `aws-iam-authenticator token`, `kubelogin get-token`, `gke-gcloud-auth-plugin`. Absolute command paths must be in trusted dirs; exec `env` limited to AWS profile/region names (blocks `DYLD_*`, `PATH`, etc.); `auth-provider cmd-path` rejected. Blocked contexts show in red and cannot connect. TLS-verify-off and `proxy-url` clusters show warnings.
+- **No shell, ever.** Every subprocess uses argv arrays. Resource/namespace/name/selector/target/port inputs are strictly validated (no leading `-`, restricted charset).
+- **Scrubbed environment.** `env_clear()` + fixed `PATH` (`/opt/homebrew/bin:/usr/local/bin:/usr/bin:…`); kubectl/aws are resolved only from those dirs (never CWD or user PATH). `KUBECONFIG` is never inherited – exactly one validated, registered file is passed.
+- **Only registered kubeconfigs** can be targeted (canonical-path check), so a compromised UI cannot point kubectl at arbitrary files.
+- **Read-only default** enforced server-side; port-forwards bind `127.0.0.1` only.
+- **Webview lock-down.** Strict CSP (no remote scripts/frames/connect, `script-src 'self'`), `freezePrototype`, navigation limited to the bundled UI, capability = `core:event:default` only (no fs/shell/http/opener/dialog). All cluster text is rendered via `textContent` (no `innerHTML`).
+- **Supply chain.** npm: pinned exact versions, `ignore-scripts=true`, `npm audit` + `npm audit signatures`; only 3 xterm files are vendored with SHA-256 pinning. Cargo: `Cargo.lock` committed, `cargo audit`, `cargo deny` (bans + registry allow-list).
+
+## Honest limitations
+- **Dependencies were not audited by the author at write time** (no registry access in the build sandbox). `./scripts/audit.sh` is the gate – run it; do not ship if it fails.
+- A malicious or compromised **cluster** can still return hostile data; the UI treats it as text only.
+- `kubectl exec`/apply are powerful by nature; read-only mode is a guard rail, not an RBAC substitute. Use least-privilege roles.
+- The exec allow-list is checked immediately before use; a local attacker who can already write your kubeconfig can race it (they could equally edit your shell rc).
+- Ad-hoc signed, not notarised, unless you add a Developer ID.
+- Apple Silicon/Intel: default build is native arch; pass `universal` for both.

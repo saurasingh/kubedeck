@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Main window: event listening + app commands only. No fs, shell, http, opener or dialog plugins.",
+  "windows": ["main"],
+  "permissions": ["core:event:default"]
+}

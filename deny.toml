@@ -1,0 +1,21 @@
+# cargo-deny policy: no network/crypto/cloud client crates may enter the build.
+[graph]
+targets = ["aarch64-apple-darwin", "x86_64-apple-darwin"]
+
+[advisories]
+yanked = "deny"
+
+[bans]
+multiple-versions = "allow"
+deny = [
+  { name = "reqwest" }, { name = "hyper" }, { name = "ureq" }, { name = "curl" }, { name = "isahc" },
+  { name = "openssl" }, { name = "native-tls" }, { name = "rustls" },
+  { name = "kube" }, { name = "k8s-openapi" },
+  { name = "aws-config" }, { name = "aws-sdk-sts" }, { name = "aws-sdk-eks" }, { name = "aws-sdk-s3" },
+  { name = "rusoto_core" }, { name = "rusoto_credential" },
+]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
