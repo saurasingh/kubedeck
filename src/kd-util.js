@@ -39,6 +39,21 @@ window.KD = window.KD || {};
     return o;
   };
 
+  // Detect the hosting platform from node providerID (aws://, azure://, gce://, ...) or the kubeconfig exec plugin.
+  KD.detectProvider = (nodes, execCmd, server) => {
+    const pid = (((nodes || [])[0] || {}).spec || {}).providerID || '';
+    const m = /^([a-z0-9-]+):\/\//.exec(pid); const p = m ? m[1] : '';
+    const map = { aws: 'aws', azure: 'azure', gce: 'gcp', digitalocean: 'digitalocean', oci: 'oci', linode: 'linode', hcloud: 'hetzner' };
+    if (map[p]) return map[p];
+    const x = String(execCmd || ''); const sv = String(server || '');
+    if (x === 'aws' || x === 'aws-iam-authenticator' || /\.eks\.amazonaws\.com/.test(sv)) return 'aws';
+    if (x === 'kubelogin' || /azmk8s\.io/.test(sv)) return 'azure';
+    if (x === 'gke-gcloud-auth-plugin') return 'gcp';
+    if (x === 'doctl' || /k8s\.ondigitalocean\.com/.test(sv)) return 'digitalocean';
+    if (x === 'oci') return 'oci';
+    return 'onprem';
+  };
+
   KD.copy = async (text) => {
     try { await navigator.clipboard.writeText(text); toast('Copied'); return; } catch { /* fall through */ }
     const ta = h('textarea', { style: 'position:fixed;left:-9999px' }); ta.value = text; document.body.append(ta); ta.select();

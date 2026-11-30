@@ -29,7 +29,9 @@ It gives you the Lens-style workflow (cluster catalog, workload browser, logs, s
 | Area | What you get |
 |---|---|
 | **Cluster catalog** | Reads `~/.kube/config` plus any extra kubeconfig files or folders you add. Pin favourites, one-click connect, warnings for insecure settings. |
-| **Overview** | Node readiness, pod status breakdown, node CPU/memory (metrics-server), recent warning events. |
+| **Overview** | Capacity gauges (pods running vs max, CPU and memory used / requested / allocatable), **time-series bar graphs** for cluster CPU, memory and pod count, node readiness, pod status breakdown, recent warning events. |
+| **Node metrics** | Per-node pods running vs max, CPU and memory (used and requested), and a CPU + memory bar graph over time for every node. |
+| **Pod metrics** | Top pods by CPU or memory, with CPU and memory graphs over time for a pod, a namespace or all pods, including request and limit lines. |
 | **Resource browser** | Nodes, Namespaces, Events, Pods, Deployments, StatefulSets, DaemonSets, ReplicaSets, Jobs, CronJobs, HPAs, Services, Ingresses, ConfigMaps, Secrets, PVC/PV, Helm releases, CRDs and any custom resource. Namespace picker, filter, sortable columns, 5 s auto-refresh. |
 | **Details drawer** | YAML view/edit + apply, describe, delete, scale, rolling restart, cordon/uncordon, secret reveal (explicit click). |
 | **Logs** | Single pod or a whole Deployment/StatefulSet/DaemonSet/Job; container picker, previous logs, follow, search, pause. |
@@ -139,13 +141,26 @@ In a debug build you can right-click → *Inspect Element* to see the browser co
    - Add more kubeconfigs under **Add kubeconfig file or folder** (e.g. `~/.kube/prod-config` or `~/clusters/`). Only registered files can be used.
    - A red **Blocked** message means the kubeconfig uses a login command that is not on the allow-list.
    - Expired AWS SSO? Enter the profile name under **AWS SSO login** and click the button.
-2. **Sidebar** – Cluster, Workloads, Network, Config, Storage, Apps (Helm), Custom (CRDs), and **Insights** (Cost, Optimizer).
+2. **Sidebar** – Cluster, Workloads, Network, Config, Storage, Apps (Helm), Custom (CRDs), **Metrics** (Node metrics, Pod metrics) and **Insights** (Cost, Optimizer).
 3. **Click any row** to open the details drawer: YAML/edit, Describe, Logs, Shell, Port-forward, Scale, Restart, Delete (depending on resource type).
 4. **Top bar** – namespace picker, filter box, and the **Read-only / Writable** switch. Turn on *Writable* only when you need to change something.
 5. **Bottom dock** – logs, shells, YAML editors and port-forwards open as tabs. Closing a tab stops its process.
 6. Quitting the app stops every shell, log stream and port-forward it started.
 
 To end an AWS SSO session: `aws sso logout`.
+
+---
+
+## Metrics and graphs
+
+The **Overview**, **Metrics → Node metrics** and **Metrics → Pod metrics** pages draw bar graphs of CPU and memory over time, plus a capacity view of pods running against the maximum the nodes allow.
+
+- **Where the data comes from:** `kubectl top nodes` / `kubectl top pods` (metrics-server), sampled every **30 seconds** while you are connected. The cluster needs metrics-server; if it is missing, the pages say so.
+- **History:** it starts when you connect, holds up to 2 hours (240 samples), lives **in memory only** and is cleared when you go back to the Clusters page or quit. Pick 15 m / 30 m / 1 h / 2 h with the time-range buttons.
+- **Reading the graphs:** each bar is one sample. Bars turn amber above 75% and red above 90% of what the nodes can allocate. Dashed lines show requests (green) and limits (red) so you can see usage against what was reserved.
+- **Capacity gauges:** the solid bar is actual usage (or running pods), the light bar is requested/scheduled, and the track is allocatable capacity. For pods the maximum is the sum of each node's `allocatable.pods` (on EKS this is limited by the instance type's network interfaces).
+- **Details drawer:** opening a pod or node row also shows its own CPU/memory history.
+- For history that survives restarts or goes back days, use a real metrics store (Prometheus, CloudWatch, Azure Monitor, Cloud Monitoring). KubeDeck does not store metrics on disk.
 
 ---
 
@@ -253,7 +268,8 @@ kubedeck/
 ├── src/                                         # UI (no framework, no remote content)
 │   ├── index.html, style.css
 │   ├── app.js          # catalog, resource browser, drawer, dock (logs/shell/YAML/port-forward)
-│   ├── kd-util.js      # shared helpers, platform detection, charts
+│   ├── kd-util.js      # shared helpers, platform detection, bar charts
+│   ├── metrics.js      # metrics sampler, time-series graphs, node/pod metric pages
 │   ├── cost.js         # cost screen (OpenCost, rate card, AWS)
 │   ├── advisor.js      # optimizer analysis
 │   └── vendor/         # xterm.js, xterm.css, addon-fit.js + SHA256SUMS
@@ -285,7 +301,7 @@ kubedeck/
 | AWS cost shows $0 everywhere | The cost-allocation tag isn't activated yet (Billing → Cost allocation tags; wait up to 24 h), or try another tag preset. |
 | `AccessDenied` on cost | Your role needs `ce:GetCostAndUsage` (billed) or `pricing:GetProducts` (estimate). |
 | OpenCost "not reachable" | Install OpenCost/Kubecost (command shown in the app), or set the correct namespace/service/port. Your RBAC must allow `services/proxy`. |
-| No CPU/memory usage columns | The cluster has no metrics-server. |
+| No CPU/memory usage columns or empty graphs | The cluster has no metrics-server (`kubectl top nodes` must work). Graphs also need a minute or two of samples after connecting. |
 | Edit/delete/shell buttons say "Read-only mode is ON" | Flip the top-bar switch to **Writable**. |
 | `cargo audit` / `cargo deny` fails | Don't ship. Read the advisory, update the dependency (`cargo update -p <crate>`), re-run `bash scripts/audit.sh`. If it flags something new from Tauri itself, update Tauri or open an issue. |
 | Build error in Rust | Paste the last 30 lines of the build output to whoever maintains the project. |

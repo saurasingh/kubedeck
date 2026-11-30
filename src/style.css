@@ -72,3 +72,11 @@ h2 { margin: 18px 0 8px; font-size: 14px; } h2:first-child { margin-top: 0; }
 .switch.on { color: var(--ok); border-color: #1f5a2c; } .switch.off { color: var(--warn); border-color: #5a4515; }
 
 .bar.warn > i { background: var(--warn); }
+
+.gauge { margin: 8px 0 12px; }
+.gauge .gl { margin-bottom: 4px; }
+.track { position: relative; height: 16px; background: var(--panel2); border-radius: 8px; overflow: hidden; }
+.track i { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 8px; }
+.greq { background: #3d8bfd55; }
+.guse { background: #3d8bfd; }
+svg text { font-family: -apple-system, BlinkMacSystemFont, sans-serif; }

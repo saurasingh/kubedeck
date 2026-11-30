@@ -114,6 +114,8 @@ const VIEWS = {
   namespaces: { title: 'Namespaces', res: 'namespaces', ns: false, cols: [['Name', N], ['Status', (i) => st(i).phase, true], ['Age', AGE]] },
   events: { title: 'Events', res: 'events', ns: true, cols: [['Type', (i) => i.type, true], ['Reason', (i) => i.reason], ['Object', (i) => (i.involvedObject || {}).kind + '/' + (i.involvedObject || {}).name], ['Namespace', NS], ['Message', (i) => i.message], ['Last seen', (i) => age(i.lastTimestamp || i.eventTime || md(i).creationTimestamp)]], sortKey: (i) => -Date.parse(i.lastTimestamp || i.eventTime || md(i).creationTimestamp || 0) },
   helm: { title: 'Helm Releases', res: 'secrets', selector: 'owner=helm', ns: true, secret: true, cols: [['Release', (i) => (md(i).labels || {}).name], ['Namespace', NS], ['Revision', (i) => (md(i).labels || {}).version], ['Status', (i) => (md(i).labels || {}).status, true], ['Updated', (i) => age(md(i).creationTimestamp)]], note: 'Derived from Helm release Secrets (read-only; no helm binary needed).', readonlyRows: true },
+  mnodes: { title: 'Node metrics', special: true },
+  mpods: { title: 'Pod metrics', special: true },
   cost: { title: 'Cost', special: true },
   advisor: { title: 'Optimizer', special: true },
   crds: { title: 'Custom Resource Definitions', res: 'customresourcedefinitions', ns: false, cols: [['Name', N], ['Group', (i) => sp(i).group], ['Kind', (i) => (sp(i).names || {}).kind], ['Scope', (i) => sp(i).scope], ['Age', AGE]], crd: true },
@@ -126,6 +128,7 @@ const NAV = [
   ['Storage', ['pvc', 'pv']],
   ['Apps', ['helm']],
   ['Custom', ['crds']],
+  ['Metrics', ['mnodes', 'mpods']],
   ['Insights', ['cost', 'advisor']],
 ];
 
@@ -157,7 +160,7 @@ for (const ev of ['log', 'log-end', 'pf', 'pf-end', 'term', 'term-end']) listen(
 function renderSidebar() {
   const sb = $('#sidebar'); clear(sb);
   sb.append(h('div', { class: 'brand' }, 'KubeDeck'));
-  sb.append(h('div', { class: 'nav' + (S.view === 'catalog' ? ' active' : ''), onclick: () => { stopTimer(); S.view = 'catalog'; S.cur = null; render(); } }, 'Clusters'));
+  sb.append(h('div', { class: 'nav' + (S.view === 'catalog' ? ' active' : ''), onclick: () => { stopTimer(); if (window.KD && KD.mx) KD.mx.stop(); S.view = 'catalog'; S.cur = null; render(); } }, 'Clusters'));
   if (!S.cur) return;
   for (const [group, views] of NAV) {
     sb.append(h('div', { class: 'nav-h' }, group));
@@ -248,6 +251,7 @@ async function connect(cx, btn) {
     const r = await invoke('kget', { target: tgt(), resource: 'namespaces', namespace: '', selector: null });
     S.namespaces = r.items.map((i) => i.metadata.name).sort();
     S.ns = ''; S.items = []; S.sel = null; ov = null; closeDrawer();
+    if (window.KD && KD.mx) KD.mx.start();
     go('overview');
   } catch (e) {
     S.cur = null; fail(e); btn.disabled = false; btn.textContent = 'Connect';
@@ -360,6 +364,7 @@ function renderOverview(c) {
     card(ov.pods.length, 'Pods'),
     card(ov.pods.filter((p) => !['Running', 'Succeeded'].includes(podStatus(p))).length, 'Pods not healthy', 'warn'),
     card(ov.events.length, 'Warning events', ov.events.length ? 'warn' : 'ok')));
+  if (window.KD && KD.overviewCharts) KD.overviewCharts(c, ov);
   c.append(h('h2', {}, 'Pods by status'));
   c.append(h('div', { class: 'toolbar' }, Object.entries(phases).sort((a, b) => b[1] - a[1]).map(([k, n]) => h('span', { class: 'pill ' + statusClass(k) }, `${k}: ${n}`))));
   c.append(h('h2', {}, 'Node usage (metrics-server)'));
@@ -387,6 +392,7 @@ function openDrawer(it) {
   const labels = Object.entries(md(it).labels || {}).map(([k, x]) => `${k}=${x}`).join('\n');
   kv.push(['Labels', labels]);
   d.append(h('div', { class: 'kv' }, kv.flatMap(([k, x]) => [h('div', {}, k), h('div', { style: 'white-space:pre-wrap' }, x || '–')])));
+  if (window.KD && KD.mx && (v.title === 'Pods' || v.title === 'Nodes')) d.append(KD.mx.drawer(v.title === 'Pods' ? 'pod' : 'node', ns, name, it));
 
   const A = h('div', { class: 'actions' });
   const res = v.res; const kind = v.kind;
