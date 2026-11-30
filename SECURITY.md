@@ -10,6 +10,12 @@
 | Encryption at rest | KubeDeck holds no secrets at rest. Your kubeconfig / `~/.aws` live where they already do – enable **FileVault** and keep kubeconfig at `chmod 600` (the app warns if not). EKS exec-plugin kubeconfigs contain no long-lived token. |
 | Secret values | Stripped in the backend from all list responses (and `last-applied` annotations). Only an explicit "Reveal values" click fetches them, shown in memory only, never logged or written. Secrets are never offered as editable YAML. |
 
+## Cost & optimizer (v0.2)
+- The app never calls AWS itself. For cost it runs **your local `aws` CLI** with two fixed, read-only calls: `aws ce get-cost-and-usage` and `aws pricing get-products`. Profile/region/tag inputs are strictly validated and passed as argv (no shell). SSO/credentials are resolved by the aws CLI from `~/.aws`; KubeDeck never reads them.
+- Minimal IAM needed: `ce:GetCostAndUsage` (billed cost) and `pricing:GetProducts` (estimate). No write permissions.
+- Cost Explorer calls are billed by AWS (~$0.01 each); they run only when you click **Load billed cost**, never on auto-refresh. Results are held in memory only.
+- The optimizer is **read-only analysis**: it produces kubectl/YAML for you to review and run yourself; it never modifies the cluster.
+
 ## Hardening in the code
 - **Zero SDK/HTTP crates.** Rust deps: `tauri`, `serde`, `serde_json`, `portable-pty` (+ their transitive deps). `deny.toml` fails the audit if `reqwest/hyper/openssl/rustls/kube/aws-*` ever appear.
 - **Malicious-kubeconfig defence.** Before running kubectl, the exec plugin is checked against an allow-list: `aws eks get-token` only (no other aws subcommand/flag), `aws-iam-authenticator token`, `kubelogin get-token`, `gke-gcloud-auth-plugin`. Absolute command paths must be in trusted dirs; exec `env` limited to AWS profile/region names (blocks `DYLD_*`, `PATH`, etc.); `auth-provider cmd-path` rejected. Blocked contexts show in red and cannot connect. TLS-verify-off and `proxy-url` clusters show warnings.

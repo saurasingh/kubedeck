@@ -114,6 +114,8 @@ const VIEWS = {
   namespaces: { title: 'Namespaces', res: 'namespaces', ns: false, cols: [['Name', N], ['Status', (i) => st(i).phase, true], ['Age', AGE]] },
   events: { title: 'Events', res: 'events', ns: true, cols: [['Type', (i) => i.type, true], ['Reason', (i) => i.reason], ['Object', (i) => (i.involvedObject || {}).kind + '/' + (i.involvedObject || {}).name], ['Namespace', NS], ['Message', (i) => i.message], ['Last seen', (i) => age(i.lastTimestamp || i.eventTime || md(i).creationTimestamp)]], sortKey: (i) => -Date.parse(i.lastTimestamp || i.eventTime || md(i).creationTimestamp || 0) },
   helm: { title: 'Helm Releases', res: 'secrets', selector: 'owner=helm', ns: true, secret: true, cols: [['Release', (i) => (md(i).labels || {}).name], ['Namespace', NS], ['Revision', (i) => (md(i).labels || {}).version], ['Status', (i) => (md(i).labels || {}).status, true], ['Updated', (i) => age(md(i).creationTimestamp)]], note: 'Derived from Helm release Secrets (read-only; no helm binary needed).', readonlyRows: true },
+  cost: { title: 'Cost', special: true },
+  advisor: { title: 'Optimizer', special: true },
   crds: { title: 'Custom Resource Definitions', res: 'customresourcedefinitions', ns: false, cols: [['Name', N], ['Group', (i) => sp(i).group], ['Kind', (i) => (sp(i).names || {}).kind], ['Scope', (i) => sp(i).scope], ['Age', AGE]], crd: true },
 };
 const NAV = [
@@ -124,6 +126,7 @@ const NAV = [
   ['Storage', ['pvc', 'pv']],
   ['Apps', ['helm']],
   ['Custom', ['crds']],
+  ['Insights', ['cost', 'advisor']],
 ];
 
 // ───────────── app state ─────────────
@@ -261,6 +264,7 @@ function go(v) {
 }
 async function refresh(silent) {
   if (!S.cur || S.busy) return;
+  if (VIEWS[S.view] && VIEWS[S.view].special) return; // cost/optimizer are on-demand only
   S.busy = true;
   try {
     if (S.view === 'overview') await loadOverview();
@@ -297,6 +301,7 @@ function renderContent() {
   const c = $('#content'); clear(c);
   if (S.view === 'catalog') { renderCatalog(c); renderTopbar(); return; }
   if (S.view === 'overview') { renderOverview(c); return; }
+  if (VIEWS[S.view] && VIEWS[S.view].special) { window.KD[S.view](c); return; }
   c.append(h('div', { id: 'tablebox' }));
   renderTable();
 }

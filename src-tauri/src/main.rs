@@ -10,6 +10,8 @@
 //  * kubeconfig exec plugins are allow-listed before kubectl is ever run.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod cost;
+
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -889,6 +891,7 @@ fn main() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            cost::cost_info, cost::cost_query, cost::cost_prices,
             tool_status, list_contexts, add_kubeconfig_path, remove_kubeconfig_path, list_saved_paths,
             aws_sso_login, set_read_only, kcheck, kget, kyaml, kdescribe, ksecret, ktop,
             kapply, kdelete, kscale, krestart, kcordon,
