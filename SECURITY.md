@@ -16,6 +16,11 @@
 - Cost Explorer calls are billed by AWS (~$0.01 each); they run only when you click **Load billed cost**, never on auto-refresh. Results are held in memory only.
 - The optimizer is **read-only analysis**: it produces kubectl/YAML for you to review and run yourself; it never modifies the cluster.
 
+## Multi-cloud (v0.3)
+- **Auth** stays delegated to your local CLIs. The kubeconfig exec allow-list now covers `aws eks get-token`, `aws-iam-authenticator`, `kubelogin` (AKS), `gke-gcloud-auth-plugin` (GKE), `doctl kubernetes cluster kubeconfig exec-credential` (DOKS), `oci ce cluster generate-token` (OKE) and `kubectl oidc-login get-token` (on-prem OIDC). Anything else is still blocked, with strict flag allow-lists for doctl/oci so those CLIs can't be abused to run other commands.
+- **Provider-agnostic cost** reads OpenCost/Kubecost *through kubectl's API-server service proxy* (fixed paths, validated namespace/service/port/window) - no cloud credentials and no extra network path. The **rate card** is pure local arithmetic (rates saved in local browser storage; no secrets).
+- Only the AWS billing tab invokes a cloud CLI itself (`aws ce`, `aws pricing`).
+
 ## Hardening in the code
 - **Zero SDK/HTTP crates.** Rust deps: `tauri`, `serde`, `serde_json`, `portable-pty` (+ their transitive deps). `deny.toml` fails the audit if `reqwest/hyper/openssl/rustls/kube/aws-*` ever appear.
 - **Malicious-kubeconfig defence.** Before running kubectl, the exec plugin is checked against an allow-list: `aws eks get-token` only (no other aws subcommand/flag), `aws-iam-authenticator token`, `kubelogin get-token`, `gke-gcloud-auth-plugin`. Absolute command paths must be in trusted dirs; exec `env` limited to AWS profile/region names (blocks `DYLD_*`, `PATH`, etc.); `auth-provider cmd-path` rejected. Blocked contexts show in red and cannot connect. TLS-verify-off and `proxy-url` clusters show warnings.

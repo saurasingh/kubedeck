@@ -1,1 +1,1 @@
-2f60ea2a64c49150ddf7f9ea692be7465da3f3bc30fad3f8c67642e842da6aa6  src-tauri/target/release/bundle/dmg/KubeDeck_0.1.0_aarch64.dmg
+739d3a70c846079d13c47850699db5540e8abb05a7cff0219141b71eea960b84  src-tauri/target/release/bundle/dmg/KubeDeck_0.1.0_aarch64.dmg
