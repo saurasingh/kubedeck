@@ -1,124 +1,43 @@
-# Adjust AWS Terraform Resources
+# KubeDeck
 
-This folder manages the AWS infrastructure for the Adjust project within the DWH panel. It provisions IAM resources, an S3 bucket, and supporting policies for secure storage and access. Below you'll find definitions for each resource and a lineage map showing their dependencies.
+A local-only desktop client for Kubernetes (EKS and any other cluster), built with Tauri 2.
+Inspired by the workflow of Lens: cluster catalog, workload browser, logs, shell, port-forward, metrics.
 
----
+## Features (v1)
+- **Cluster catalog** – reads `~/.kube/config` plus any extra files/folders you add; pin favourites; one click connect.
+- **Overview** – node readiness, pod status breakdown, node CPU/memory (metrics-server), recent warning events.
+- **Browser** for Nodes, Namespaces, Events, Pods, Deployments, StatefulSets, DaemonSets, ReplicaSets, Jobs, CronJobs, HPAs, Services, Ingresses, ConfigMaps, Secrets, PVC/PV, **Helm releases**, and **CRDs → any custom resource**. Namespace picker, filter, sortable columns, 5 s auto-refresh.
+- **Details drawer** – YAML view/edit + apply, describe, delete, scale, rolling restart, cordon/uncordon, secret reveal (explicit click).
+- **Logs** – single pod or whole Deployment/StatefulSet/DaemonSet/Job, container picker, previous, follow, search, pause.
+- **Shell** – `kubectl exec` terminal (xterm.js) per pod/container.
+- **Port-forward** – loopback-only, one tab per forward.
+- **AWS SSO login** button (runs your local `aws sso login`).
+- **Read-only mode** (default ON) enforced in the Rust backend – blocks apply/delete/scale/restart/cordon/shell.
 
-## Resources Overview
+- **Cost** (v0.2) – billed cost per day / month / year from Cost Explorer (filtered by the cluster's cost-allocation tag), annual run-rate, per-service breakdown, free node-based estimate, and per-namespace allocation. Needs `ce:GetCostAndUsage`; the `eks:cluster-name` tag must be activated under Billing → Cost allocation tags.
+- **Optimizer** (v0.2) – node balance score, hot nodes (CPU/memory/pod-limit), concentrated workloads (with topologySpread patch), pods without requests, over-provisioned requests (with $ if estimate loaded), OOM risk, consolidation candidates, descheduler setup. Recommend-only, with copyable commands.
 
-### 1. S3 Bucket and Related Resources (`s3.tf`)
-- **aws_s3_bucket.adjust_s3**: Main S3 bucket named from `local.adjust_bucket_name` (`isc-adjust`).
-- **aws_s3_bucket_acl.adjust_s3_acl**: Applies a `private` ACL to the bucket.
-- **aws_s3_bucket_public_access_block.adjust_s3_block_public_access**: Blocks all forms of public access.
-- **aws_s3_bucket_versioning.adjust_s3_versioning**: Enables versioning for objects.
-- **aws_s3_bucket_server_side_encryption_configuration.adjust_s3_encryption**: Enables AES256 server-side encryption.
+Not in v1 (Lens Plus features): AI agent, Argo/Flux views, extensions marketplace, split-screen windows.
 
-**Dependencies**: All these resources depend on the creation of `aws_s3_bucket.adjust_s3`.
+## Prerequisites (each developer machine)
+macOS 11+, `kubectl`, `aws` CLI v2 (for EKS), a working `~/.kube/config` (e.g. from `aws eks update-kubeconfig`).
 
----
-
-### 2. IAM Resources (`iam.tf`)
-- **aws_iam_user.adjust_s3_user**: IAM user for S3 access.
-- **aws_iam_group.adjust_s3_group**: IAM group for organization.
-- **aws_iam_user_group_membership.adjust_s3_group_membership**: User membership in the group.
-- **aws_iam_policy.adjust_s3_group_policy**: Policy document generated from `data.aws_iam_policy_document.adjust_iam_policy`.
-- **aws_iam_group_policy_attachment.adjust_s3_group_policy_attachment**: Attaches the policy to the group.
-- **aws_iam_access_key.adjust_s3_user_access_key**: Access key for the user.
-- **pgp_key.adjust_s3_login_key**: PGP key for secure login.
-- **aws_ssm_parameter.adjust_s3_pgp_public_secret / adjust_s3_pgp_public_key**: Stores secrets in AWS SSM Parameter Store.
-
-**Dependencies**:
-- IAM policy document depends on the S3 bucket ARN.
-- Group policy depends on the policy document.
-- Access key depends on user creation.
-- SSM Parameters depend on the access key.
-
----
-
-### 3. IAM Policy Document (`data.tf`)
-- **data.aws_iam_policy_document.adjust_iam_policy**: Defines permissions for the Adjust S3 bucket.
-  - **Depends on**: The S3 bucket ARN.
-
----
-
-### 4. IAM Roles for Snowflake Integration (`roles.tf`)
-- **data.terraform_remote_state.snowflake_storage_integration**: Imports outputs from the Snowflake storage integration state.
-- **data.aws_iam_policy_document.adjust_s3_role_policy_document**: Generates trust relationship for Snowflake integration.
-- **aws_iam_role.adjust_s3_snowflake_role**: IAM role for Snowflake, using the policy document above.
-- **aws_iam_role_policy.adjust_s3_snowflake_role_policy**: Role policy granting S3 access to Snowflake.
-
-**Dependencies**:
-- Role policy document depends on remote state outputs.
-- IAM role depends on policy document.
-- Role policy depends on IAM role.
-
----
-
-### 5. Locals (`locals.tf`)
-- **local.default_tags**: Standard tags applied across resources for environment, team, stewardship, etc.
-- **local.adjust_bucket_name**: S3 bucket name.
-
----
-
-### 6. Backend and Providers (`remote-backend.tf`)
-- **module.sf_credentials**: Imports Snowflake credentials.
-- **terraform backend "s3"**: Stores Terraform state in a separate S3 bucket with DynamoDB locking.
-- **provider blocks**: AWS, Snowflake, and PGP providers are configured.
-
----
-
-## Resource Lineage Diagram
-
-Below is a textual lineage showing the resource relationships:
-
+## Build the shareable .dmg (one time, on a Mac)
+```bash
+cd kubedeck
+./scripts/setup.sh        # installs node/rust/kubectl/awscli/cargo-audit/cargo-deny if missing
+./scripts/build.sh        # vendor -> icons -> security audit -> tests -> .dmg   (add "universal" for Intel+Apple Silicon)
 ```
-local.adjust_bucket_name ──┬─> aws_s3_bucket.adjust_s3 ──┬─> aws_s3_bucket_acl.adjust_s3_acl
-                           │                              ├─> aws_s3_bucket_public_access_block.adjust_s3_block_public_access
-                           │                              ├─> aws_s3_bucket_versioning.adjust_s3_versioning
-                           │                              └─> aws_s3_bucket_server_side_encryption_configuration.adjust_s3_encryption
-                           │
-data.aws_iam_policy_document.adjust_iam_policy (uses aws_s3_bucket.adjust_s3.arn)
-   │
-aws_iam_policy.adjust_s3_group_policy (from data.aws_iam_policy_document.adjust_iam_policy)
-   │
-aws_iam_group_policy_attachment.adjust_s3_group_policy_attachment (attaches to group)
-   │
-aws_iam_user.adjust_s3_user ──┬─> aws_iam_user_group_membership.adjust_s3_group_membership (joins group)
-                              └─> aws_iam_access_key.adjust_s3_user_access_key ──┬─> aws_ssm_parameter.adjust_s3_pgp_public_secret
-                                                                                  └─> aws_ssm_parameter.adjust_s3_pgp_public_key
+Output: `src-tauri/target/release/bundle/dmg/KubeDeck_0.1.0_*.dmg` and `dist-SHA256.txt`.
+Commit the generated `Cargo.lock` and `package-lock.json` after the first successful build; re-run `./scripts/audit.sh` before every release.
 
-PGP key and SSM params used for secure login integration.
+## Sharing with the team
+Send the `.dmg` plus its SHA-256. The app is ad-hoc signed (not notarised), so on first launch teammates must right-click → Open, or run:
+`xattr -dr com.apple.quarantine /Applications/KubeDeck.app`
+For frictionless installs, sign + notarise with your Apple Developer ID (set `signingIdentity` in `src-tauri/tauri.conf.json`).
 
-Snowflake integration:
-data.terraform_remote_state.snowflake_storage_integration ──> data.aws_iam_policy_document.adjust_s3_role_policy_document
-   │
-aws_iam_role.adjust_s3_snowflake_role (assume_role_policy from above)
-   │
-aws_iam_role_policy.adjust_s3_snowflake_role_policy (applies S3 access permissions)
-```
+## Dev run
+`./scripts/vendor.sh && npx tauri icon src-tauri/app-icon.png && npx tauri dev`
 
----
-
-## Notes
-
-- All resources are tagged with environment, ownership, and stewardship details.
-- Sensitive outputs (like access key secrets) are stored in SSM Parameter Store.
-- Snowflake integration uses remote state and trust relationships for secure cross-cloud access.
-
----
-
-## File Inventory
-
-- `data.tf` : IAM policy document for S3 permissions.
-- `iam.tf` : IAM user, group, policies, access keys, and SSM parameters.
-- `locals.tf` : Common variables and tags.
-- `remote-backend.tf` : Backend state and provider configuration.
-- `roles.tf` : Snowflake integration roles and policies.
-- `s3.tf` : S3 bucket, ACLs, versioning, encryption.
-
----
-
-## How to Extend
-
-- Add new IAM users/groups or S3 buckets by copying the relevant resource blocks and updating the names/permissions.
-- Update policies as requirements change for permissions or integrations.
+See **SECURITY.md** for the threat model and exactly how credentials are handled.
+# kubedeck

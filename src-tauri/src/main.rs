@@ -27,24 +27,18 @@ use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder
 // ───────────────────────────── constants ─────────────────────────────
 
 /// Directories we are willing to resolve kubectl / aws from. Never CWD, never user PATH.
-const BIN_DIRS: &[&str] = &["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", GCLOUD_BIN_ARM, GCLOUD_BIN_X64];
-const GCLOUD_BIN_ARM: &str = "/opt/homebrew/share/google-cloud-sdk/bin";
-const GCLOUD_BIN_X64: &str = "/usr/local/share/google-cloud-sdk/bin";
+const BIN_DIRS: &[&str] = &["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin"];
 /// Directories an absolute exec-plugin command in a kubeconfig may live in.
-const EXEC_DIRS: &[&str] = &[
-    "/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/usr/local/aws-cli", GCLOUD_BIN_ARM, GCLOUD_BIN_X64,
-];
-const FIXED_PATH: &str = "/opt/homebrew/bin:/opt/homebrew/share/google-cloud-sdk/bin:/usr/local/bin:/usr/local/share/google-cloud-sdk/bin:/usr/bin:/bin:/usr/sbin:/sbin";
+const EXEC_DIRS: &[&str] = &["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/usr/local/aws-cli"];
+const FIXED_PATH: &str = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin";
 /// Environment variables forwarded to kubectl / aws (nothing else; no AWS keys).
 const ENV_PASS: &[&str] = &[
     "HOME", "USER", "LANG", "TMPDIR", "AWS_PROFILE", "AWS_REGION", "AWS_DEFAULT_REGION",
     "AWS_CONFIG_FILE", "AWS_SHARED_CREDENTIALS_FILE", "AWS_SDK_LOAD_CONFIG",
-    // Other clouds' CLIs read their own config dirs from HOME; these only matter if YOU set them.
-    "AZURE_CONFIG_DIR", "CLOUDSDK_CONFIG", "CLOUDSDK_CORE_PROJECT", "OCI_CLI_CONFIG_FILE",
 ];
 /// Environment variables a kubeconfig exec block may set for the plugin.
 const EXEC_ENV_OK: &[&str] =
-    &["AWS_PROFILE", "AWS_REGION", "AWS_DEFAULT_REGION", "AWS_SDK_LOAD_CONFIG", "AWS_STS_REGIONAL_ENDPOINTS", "USE_GKE_GCLOUD_AUTH_PLUGIN"];
+    &["AWS_PROFILE", "AWS_REGION", "AWS_DEFAULT_REGION", "AWS_SDK_LOAD_CONFIG", "AWS_STS_REGIONAL_ENDPOINTS"];
 const MAX_YAML: usize = 2 * 1024 * 1024;
 
 // ───────────────────────────── state ─────────────────────────────
@@ -349,34 +343,6 @@ fn check_aws_args(args: &[String]) -> Result<(), String> {
     if pos == ["eks", "get-token"] { Ok(()) } else { Err("aws exec plugin must be `aws eks get-token`".into()) }
 }
 
-/// Generic exec-plugin argument check: exact leading positional words, an allow-list of flags,
-/// and at most `extra_pos` extra id-like positional values (e.g. a cluster id).
-fn check_cli(args: &[String], pos_expected: &[&str], flags: &[&str], extra_pos: usize) -> Result<(), String> {
-    let mut pos: Vec<&str> = vec![];
-    let mut i = 0;
-    while i < args.len() {
-        let a = args[i].as_str();
-        if a.starts_with('-') {
-            let (flag, has_val) = match a.split_once('=') { Some((f, _)) => (f, true), None => (a, false) };
-            if !flags.contains(&flag) { return Err(format!("exec flag {flag} not allowed")); }
-            if !has_val {
-                i += 1;
-                if i >= args.len() { return Err("exec flag missing value".into()); }
-            }
-        } else {
-            pos.push(a);
-        }
-        i += 1;
-    }
-    if pos.len() < pos_expected.len() || pos.len() > pos_expected.len() + extra_pos || pos[..pos_expected.len()] != *pos_expected {
-        return Err("exec plugin arguments are not on the allow-list".into());
-    }
-    if !pos[pos_expected.len()..].iter().all(|s| s.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.')) {
-        return Err("exec plugin positional argument has unsupported characters".into());
-    }
-    Ok(())
-}
-
 fn check_exec(user: &Value) -> Result<(), String> {
     if user.pointer("/auth-provider/config/cmd-path").is_some() {
         return Err("auth-provider cmd-path is not allowed".into());
@@ -410,13 +376,6 @@ fn check_exec(user: &Value) -> Result<(), String> {
         "aws-iam-authenticator" if args.first().map(String::as_str) == Some("token") => Ok(()),
         "kubelogin" if args.first().map(String::as_str) == Some("get-token") => Ok(()),
         "gke-gcloud-auth-plugin" => Ok(()),
-        // DigitalOcean: doctl kubernetes cluster kubeconfig exec-credential --version=v1beta1 [--context=..] <cluster-id>
-        "doctl" => check_cli(&args, &["kubernetes", "cluster", "kubeconfig", "exec-credential"], &["--version", "--context"], 1),
-        // Oracle OKE: oci ce cluster generate-token --cluster-id .. --region ..
-        "oci" => check_cli(&args, &["ce", "cluster", "generate-token"], &["--cluster-id", "--region", "--profile", "--auth", "--token-version"], 0),
-        // OIDC (Dex/Keycloak/Okta for on-prem): kubectl oidc-login get-token ...
-        "kubectl" | "kubectl-oidc_login" if args.len() >= 2 && args[0] == "oidc-login" && args[1] == "get-token" => Ok(()),
-        "kubectl-oidc_login" if args.first().map(String::as_str) == Some("get-token") => Ok(()),
         other => Err(format!("exec plugin {other:?} is not on the allow-list")),
     }
 }
@@ -932,7 +891,7 @@ fn main() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            cost::cost_info, cost::cost_query, cost::cost_prices, cost::cost_opencost,
+            cost::cost_info, cost::cost_query, cost::cost_prices,
             tool_status, list_contexts, add_kubeconfig_path, remove_kubeconfig_path, list_saved_paths,
             aws_sso_login, set_read_only, kcheck, kget, kyaml, kdescribe, ksecret, ktop,
             kapply, kdelete, kscale, krestart, kcordon,
@@ -982,25 +941,6 @@ mod tests {
         assert!(check_exec(&bad_env).is_err());
         let bad_ap: Value = json!({"auth-provider": {"name":"gcp","config":{"cmd-path":"/tmp/x"}}});
         assert!(check_exec(&bad_ap).is_err());
-    }
-    #[test]
-    fn other_cloud_plugins() {
-        let gke: Value = json!({"exec": {"command": "gke-gcloud-auth-plugin", "args": []}});
-        assert!(check_exec(&gke).is_ok());
-        let aks: Value = json!({"exec": {"command": "kubelogin", "args": ["get-token", "--login", "azurecli", "--server-id", "abc"]}});
-        assert!(check_exec(&aks).is_ok());
-        let doks: Value = json!({"exec": {"command": "doctl", "args": ["kubernetes","cluster","kubeconfig","exec-credential","--version=v1beta1","1a2b-3c"]}});
-        assert!(check_exec(&doks).is_ok());
-        let doks_bad: Value = json!({"exec": {"command": "doctl", "args": ["compute","droplet","delete","--force","1"]}});
-        assert!(check_exec(&doks_bad).is_err());
-        let oke: Value = json!({"exec": {"command": "oci", "args": ["ce","cluster","generate-token","--cluster-id","ocid1.cluster.x","--region","us-ashburn-1"]}});
-        assert!(check_exec(&oke).is_ok());
-        let oke_bad: Value = json!({"exec": {"command": "oci", "args": ["os","object","put","--file","/etc/passwd"]}});
-        assert!(check_exec(&oke_bad).is_err());
-        let oidc: Value = json!({"exec": {"command": "kubectl", "args": ["oidc-login","get-token","--oidc-issuer-url=https://x"]}});
-        assert!(check_exec(&oidc).is_ok());
-        let kubectl_bad: Value = json!({"exec": {"command": "kubectl", "args": ["delete","ns","prod"]}});
-        assert!(check_exec(&kubectl_bad).is_err());
     }
     #[test]
     fn validators() {

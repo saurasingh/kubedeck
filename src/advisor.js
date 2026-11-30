@@ -26,24 +26,15 @@
   const nice = (n) => (n < 100 ? Math.ceil(n / 10) * 10 : Math.ceil(n / 50) * 50);
   const shq = (s) => "'" + String(s).replace(/'/g, "'\\''") + "'";
 
-  function consolidationCmds(p) {
-    const ca = ['Cluster Autoscaler flags (any cluster running CA)', '--scale-down-utilization-threshold=0.5\n--scale-down-unneeded-time=10m\n--balance-similar-node-groups=true'];
-    if (p === 'aws') return [['Let the autoscaler do it - Karpenter NodePool', 'spec:\n  disruption:\n    consolidationPolicy: WhenEmptyOrUnderutilized\n    consolidateAfter: 5m'], ca];
-    if (p === 'gcp') return [['GKE: bias the autoscaler toward packing nodes', 'gcloud container clusters update CLUSTER_NAME --location LOCATION --autoscaling-profile optimize-utilization']];
-    if (p === 'azure') return [['AKS: tune the cluster autoscaler profile', 'az aks update -g RESOURCE_GROUP -n CLUSTER_NAME --cluster-autoscaler-profile scale-down-utilization-threshold=0.5 scale-down-unneeded-time=10m balance-similar-node-groups=true']];
-    return [ca];
-  }
-
   function analyze(nodes, pods, topN, topP) {
     const price = KD.unitPrices();
-    const provider = KD.detectProvider(nodes, '', '');
     const N = {};
     for (const n of nodes) {
       const l = (n.metadata || {}).labels || {}; const al = (n.status || {}).allocatable || {};
       const ready = (((n.status || {}).conditions || []).find((c) => c.type === 'Ready') || {}).status === 'True';
       N[n.metadata.name] = {
         name: n.metadata.name, ready, cordoned: (n.spec || {}).unschedulable === true,
-        group: l['eks.amazonaws.com/nodegroup'] || l['karpenter.sh/nodepool'] || l['alpha.eksctl.io/nodegroup-name'] || l['kubernetes.azure.com/agentpool'] || l['agentpool'] || l['cloud.google.com/gke-nodepool'] || l['doks.digitalocean.com/node-pool'] || l['node.kubernetes.io/instance-type'] || 'all nodes',
+        group: l['eks.amazonaws.com/nodegroup'] || l['karpenter.sh/nodepool'] || l['alpha.eksctl.io/nodegroup-name'] || 'all nodes',
         zone: l['topology.kubernetes.io/zone'] || '', type: l['node.kubernetes.io/instance-type'] || '',
         cpu: KD.cpu(al.cpu), mem: KD.mem(al.memory), maxPods: parseInt(al.pods, 10) || 110,
         reqCpu: 0, reqMem: 0, pods: [], use: topN[n.metadata.name] || null,
@@ -202,7 +193,7 @@
     if (removable) {
       add('medium', `Consolidation: ~${removable} node(s) could be removed`, consol.join('\n') + (saving ? `\nPotential saving ≈ ${KD.money(saving)}/month (on-demand prices).` : '\nLoad Cost → "Estimate from nodes" to see the $ saving.'), {
         pre: true,
-        cmds: consolidationCmds(provider),
+        cmds: [['Let the autoscaler do it - Karpenter NodePool', 'spec:\n  disruption:\n    consolidationPolicy: WhenEmptyOrUnderutilized\n    consolidateAfter: 5m'], ['Cluster Autoscaler flags', '--scale-down-utilization-threshold=0.5\n--scale-down-unneeded-time=10m\n--balance-similar-node-groups=true']],
         note: 'Check PodDisruptionBudgets and local storage first. Right-sizing requests (above) usually unlocks more consolidation.',
       });
     }
