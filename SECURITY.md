@@ -40,7 +40,7 @@ In scope: credential or kubeconfig exposure, command or argument injection throu
 - **Supply chain.** npm: pinned exact versions, `ignore-scripts=true`, `npm audit` + `npm audit signatures`; only 3 xterm files are vendored with SHA-256 pinning. Cargo: `Cargo.lock` committed, `cargo audit`, `cargo deny` (bans + registry allow-list).
 
 ## Honest limitations
-- **Dependencies were not audited by the author at write time** (no registry access in the build sandbox). `./scripts/audit.sh` is the gate – run it; do not ship if it fails.
+- **No independent security audit.** This project has not been independently audited. CI runs automated checks (cargo audit / cargo deny, npm audit, CodeQL, secret scanning, dependency review) but they do not replace a human review. Treat it accordingly in sensitive environments, and see `docs/SECURITY-TESTING.md` for how to verify the security claims yourself.
 - A malicious or compromised **cluster** can still return hostile data; the UI treats it as text only.
 - `kubectl exec`/apply are powerful by nature; read-only mode is a guard rail, not an RBAC substitute. Use least-privilege roles.
 - The exec allow-list is checked immediately before use; a local attacker who can already write your kubeconfig can race it (they could equally edit your shell rc).

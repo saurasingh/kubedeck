@@ -1,5 +1,7 @@
 # KubeDeck
 
+[![CI](https://github.com/saurasingh/kubedeck/actions/workflows/ci.yml/badge.svg)](https://github.com/saurasingh/kubedeck/actions/workflows/ci.yml) [![Security](https://github.com/saurasingh/kubedeck/actions/workflows/security.yml/badge.svg)](https://github.com/saurasingh/kubedeck/actions/workflows/security.yml) [![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
+
 A local-only desktop client for Kubernetes on **macOS**, built with [Tauri 2](https://tauri.app) (Rust backend + plain HTML/JS UI).
 It gives you the Lens-style workflow (cluster catalog, workload browser, logs, shell, port-forward, metrics) plus **cost monitoring** and a **cluster optimizer**, for clusters on **AWS, Azure, Google Cloud, DigitalOcean, Oracle, or on-prem**.
 

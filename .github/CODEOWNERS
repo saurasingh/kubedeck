@@ -1,0 +1,6 @@
+# Security-sensitive code needs an owner's review.
+*                              @saurasingh
+/src-tauri/                    @saurasingh
+/.github/                      @saurasingh
+/scripts/                      @saurasingh
+/deny.toml                     @saurasingh
