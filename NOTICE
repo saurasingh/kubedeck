@@ -1,0 +1,18 @@
+KubeDeck
+Copyright 2026 The KubeDeck contributors
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+Third-party software included in this distribution:
+
+  xterm.js and @xterm/addon-fit  (MIT License)
+    Vendored unmodified in src/vendor/. See https://github.com/xtermjs/xterm.js
+    for the full license and copyright notices.
+
+Build-time and runtime dependencies pulled in through Cargo (Tauri, serde, serde_json,
+portable-pty and their transitive crates) are available under their own licenses
+(MIT and/or Apache-2.0 and similar permissive licenses); see src-tauri/Cargo.lock.
+Run `cargo deny check licenses` or `cargo about` to generate the full list.
+
+"Lens" is a trademark of its respective owner. KubeDeck is an independent project,
+is not affiliated with or endorsed by Lens or Mirantis, and contains no Lens code or assets.

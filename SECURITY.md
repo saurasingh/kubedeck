@@ -1,5 +1,13 @@
 # KubeDeck security model
 
+## Reporting a vulnerability
+**Please do not open a public issue for security problems.** Use GitHub's private reporting: repository **Security → Report a vulnerability** (<https://github.com/saurasingh/kubedeck/security/advisories/new>). Include the affected version, steps to reproduce, and the impact you see. Do not include real credentials or kubeconfigs.
+
+What to expect: an acknowledgement within 5 working days, a fix or mitigation plan as soon as it is confirmed, and credit in the release notes if you want it. This is a volunteer-maintained project, so these are targets, not guarantees. Only the latest release is supported.
+
+In scope: credential or kubeconfig exposure, command or argument injection through kubeconfig contents or cluster data, bypass of the read-only mode or the exec-plugin allow-list, anything that makes the app open a network connection, and supply-chain problems in dependencies.
+
+
 ## Credentials: what happens and what does not
 | Concern | Design |
 |---|---|

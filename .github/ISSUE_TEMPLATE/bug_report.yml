@@ -1,0 +1,51 @@
+name: Bug report
+description: Something is broken or behaves unexpectedly
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting! **Do not paste kubeconfigs, tokens, account IDs or internal hostnames.** Redact them.
+        Security problems: use the private "Report a vulnerability" link instead of this form.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What did you expect, and what happened instead?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: KubeDeck version
+      placeholder: "0.4.0 (see the .dmg name or tauri.conf.json)"
+    validations:
+      required: true
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Cluster platform
+      options: [AWS EKS, Azure AKS, Google GKE, DigitalOcean DOKS, Oracle OKE, "On-prem / other"]
+    validations:
+      required: true
+  - type: input
+    id: macos
+    attributes:
+      label: macOS version and chip
+      placeholder: "macOS 15, Apple Silicon"
+  - type: input
+    id: tools
+    attributes:
+      label: kubectl / cloud CLI versions
+      placeholder: "kubectl v1.31, aws-cli 2.x"
+  - type: textarea
+    id: logs
+    attributes:
+      label: Error messages or console output (redacted)
+      render: shell

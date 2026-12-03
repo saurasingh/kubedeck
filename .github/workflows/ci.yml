@@ -1,0 +1,74 @@
+# Runs on every pull request and push to main, plus a weekly dependency audit.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "17 6 * * 1"        # Mondays 06:17 UTC - catches newly published advisories
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  frontend:
+    name: UI checks and tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: JavaScript syntax check
+        run: for f in src/*.js; do node --check "$f" || exit 1; done
+      - name: UI logic tests
+        run: npm test
+      - name: Vendored xterm files match their checksums
+        run: cd src/vendor && sha256sum -c SHA256SUMS
+      - name: App version is consistent (tauri.conf.json = Cargo.toml)
+        run: |
+          CONF="$(jq -r .version src-tauri/tauri.conf.json)"
+          CARGO="$(grep -m1 '^version' src-tauri/Cargo.toml | cut -d'"' -f2)"
+          echo "tauri.conf.json=$CONF Cargo.toml=$CARGO"
+          [ "$CONF" = "$CARGO" ] || { echo "::error::Versions differ"; exit 1; }
+      - name: No stray files committed
+        run: |
+          bad="$(git ls-files | grep -E '(^|/)\.DS_Store$|^dist-SHA256\.txt$|(^|/)node_modules/|(^|/)target/' || true)"
+          [ -z "$bad" ] || { echo "::error::Remove these from git: $bad"; exit 1; }
+
+  audit:
+    name: Dependency security audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-audit,cargo-deny
+      - name: npm audit, checksums, cargo audit, cargo deny
+        run: bash scripts/audit.sh
+
+  rust:
+    name: Rust build and tests (macOS)
+    if: github.event_name != 'schedule'
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - name: cargo test (uses the committed Cargo.lock)
+        run: cd src-tauri && cargo test --locked

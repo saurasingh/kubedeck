@@ -243,7 +243,7 @@ New security advisories can appear at any time, so re-run the audit before each 
 4. Dry run without a release: **Actions → Release → Run workflow** (the dmg is kept as a downloadable build artifact for 14 days).
 5. Optional signing/notarisation: add the Apple secrets listed in the workflow and uncomment them.
 
-**What to commit:** source, `src/vendor/` (+ `SHA256SUMS`), `package-lock.json`, `src-tauri/Cargo.lock`, `src-tauri/icons/`, `.github/workflows/`. **Do not commit:** `node_modules/`, `src-tauri/target/`, `src-tauri/gen/`, `dist-SHA256.txt` (see `.gitignore`).
+**What to commit:** source, `LICENSE`, `NOTICE`, `src/vendor/` (+ `SHA256SUMS`), `package-lock.json`, `src-tauri/Cargo.lock`, `src-tauri/icons/`, `.github/workflows/`. **Do not commit:** `node_modules/`, `src-tauri/target/`, `src-tauri/gen/`, `dist-SHA256.txt` (see `.gitignore`).
 
 **Updating dependencies deliberately:**
 ```bash
@@ -326,5 +326,8 @@ kubedeck/
 - `kubectl exec` and `apply` are powerful; read-only mode is a guard rail, not a substitute for least-privilege Kubernetes RBAC.
 - A malicious or compromised cluster can return hostile data; the UI renders it as plain text only.
 
+## Contributing
+Contributions are welcome. Please read [CONTRIBUTING.md](CONTRIBUTING.md) (design rules, how to run the checks) and the [Code of Conduct](CODE_OF_CONDUCT.md). Report security issues privately as described in [SECURITY.md](SECURITY.md#reporting-a-vulnerability).
+
 ## License
-Internal tool. Add your organisation's license before wider distribution.
+Apache License 2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE). KubeDeck is an independent project and is not affiliated with Lens or Mirantis.
