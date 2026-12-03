@@ -236,7 +236,14 @@ bash scripts/build.sh        # builds the dmg
 ```
 New security advisories can appear at any time, so re-run the audit before each release even if you changed nothing.
 
-**What to commit:** source, `src/vendor/` (+ `SHA256SUMS`), `package-lock.json`, `src-tauri/Cargo.lock`, `src-tauri/icons/`. **Do not commit:** `node_modules/`, `src-tauri/target/`, `src-tauri/gen/`, `dist-SHA256.txt` (see `.gitignore`).
+**Automated release (GitHub Actions):** `.github/workflows/release.yml` builds a universal (Intel + Apple Silicon) `.dmg` on GitHub's macOS runners, runs the dependency audit and tests first, and attaches the `.dmg` plus `SHA256SUMS.txt` to a **draft** release.
+1. Bump `version` in `src-tauri/tauri.conf.json` **and** `src-tauri/Cargo.toml` (they must match the tag), commit and push.
+2. Tag and push: `git tag v0.4.0 && git push origin v0.4.0`.
+3. Watch the **Actions** tab. When it finishes, open **Releases**, review the draft, and click **Publish**.
+4. Dry run without a release: **Actions → Release → Run workflow** (the dmg is kept as a downloadable build artifact for 14 days).
+5. Optional signing/notarisation: add the Apple secrets listed in the workflow and uncomment them.
+
+**What to commit:** source, `src/vendor/` (+ `SHA256SUMS`), `package-lock.json`, `src-tauri/Cargo.lock`, `src-tauri/icons/`, `.github/workflows/`. **Do not commit:** `node_modules/`, `src-tauri/target/`, `src-tauri/gen/`, `dist-SHA256.txt` (see `.gitignore`).
 
 **Updating dependencies deliberately:**
 ```bash

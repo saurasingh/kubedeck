@@ -1,0 +1,101 @@
+# Builds the macOS .dmg on GitHub's runners and attaches it (with SHA-256 checksums) to a DRAFT GitHub Release.
+#
+# Release:   git tag v0.4.0 && git push origin v0.4.0      (tag must match "version" in src-tauri/tauri.conf.json)
+# Dry run:   Actions tab -> "Release" -> Run workflow       (uploads the dmg as a build artifact, no release created)
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+# Least privilege by default; only the release step gets write access (see job permissions).
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-macos:
+    name: Build universal macOS dmg
+    runs-on: macos-14            # Apple Silicon runner; builds Intel + Apple Silicon (universal)
+    timeout-minutes: 60
+    permissions:
+      contents: write            # needed to create the draft release
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Verify tag matches app version
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          TAG="${GITHUB_REF_NAME#v}"
+          CONF="$(jq -r .version src-tauri/tauri.conf.json)"
+          CARGO="$(grep -m1 '^version' src-tauri/Cargo.toml | cut -d'"' -f2)"
+          echo "tag=$TAG tauri.conf.json=$CONF Cargo.toml=$CARGO"
+          [ "$TAG" = "$CONF" ] && [ "$TAG" = "$CARGO" ] || { echo "::error::Tag, tauri.conf.json and Cargo.toml versions must match"; exit 1; }
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Set up Rust (both macOS targets for a universal binary)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Install audit tools (prebuilt)
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-audit,cargo-deny
+
+      # vendor -> icons -> security audit (fails the release on advisories) -> unit tests -> tauri build
+      - name: Build (includes dependency audit and tests)
+        run: bash scripts/build.sh universal
+        env:
+          CI: "true"
+          # --- Optional: Apple signing + notarisation (add these repository secrets, then uncomment) ---
+          # APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}                 # base64 .p12 of your Developer ID Application cert
+          # APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          # APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}       # "Developer ID Application: Your Org (TEAMID)"
+          # APPLE_ID: ${{ secrets.APPLE_ID }}
+          # APPLE_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          # APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+
+      - name: Collect artifacts and checksums
+        id: pack
+        run: |
+          set -euo pipefail
+          DMG="$(find src-tauri/target -name '*.dmg' -path '*bundle/dmg*' | head -n1)"
+          [ -n "$DMG" ] || { echo "::error::No .dmg produced"; exit 1; }
+          mkdir -p dist
+          cp "$DMG" dist/
+          ( cd dist && shasum -a 256 *.dmg | tee SHA256SUMS.txt )
+          echo "dmg=dist/$(basename "$DMG")" >> "$GITHUB_OUTPUT"
+
+      - name: Upload build artifact (dry runs and tag builds)
+        uses: actions/upload-artifact@v4
+        with:
+          name: kubedeck-macos
+          path: dist/*
+          retention-days: 14
+          if-no-files-found: error
+
+      - name: Create draft GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/*.dmg dist/SHA256SUMS.txt \
+            --draft --verify-tag \
+            --title "KubeDeck $GITHUB_REF_NAME" \
+            --generate-notes \
+            --notes "Universal macOS build (Apple Silicon + Intel). Verify with: shasum -a 256 -c SHA256SUMS.txt. First launch: right-click > Open, or run: xattr -dr com.apple.quarantine /Applications/KubeDeck.app"
