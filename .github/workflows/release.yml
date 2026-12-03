@@ -40,7 +40,7 @@ jobs:
           [ "$TAG" = "$CONF" ] && [ "$TAG" = "$CARGO" ] || { echo "::error::Tag, tauri.conf.json and Cargo.toml versions must match"; exit 1; }
 
       - name: Set up Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v6
         with:
           node-version: 22
 
