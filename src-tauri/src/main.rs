@@ -1003,6 +1003,54 @@ mod tests {
         assert!(check_exec(&kubectl_bad).is_err());
     }
     #[test]
+    fn exec_policy_rejects_tricks() {
+        // path traversal out of a trusted directory
+        let t1: Value = json!({"exec": {"command": "/usr/local/bin/../../tmp/evil", "args": []}});
+        assert!(check_exec(&t1).is_err());
+        // look-alike command names
+        for cmd in ["aws ", "AWS", "aws\n", "sh", "bash", "python3", "curl", "./aws"] {
+            let v: Value = json!({"exec": {"command": cmd, "args": ["eks", "get-token"]}});
+            assert!(check_exec(&v).is_err(), "command {cmd:?} must be rejected");
+        }
+        // env that could hijack the plugin
+        for name in ["PATH", "LD_PRELOAD", "DYLD_INSERT_LIBRARIES", "AWS_CONFIG_FILE", "AWS_SHARED_CREDENTIALS_FILE", "HOME"] {
+            let v: Value = json!({"exec": {"command": "aws", "args": ["eks", "get-token"], "env": [{"name": name, "value": "/tmp/x"}]}});
+            assert!(check_exec(&v).is_err(), "env {name} must be rejected");
+        }
+        // extra aws flags / endpoint redirection
+        let t2: Value = json!({"exec": {"command": "aws", "args": ["eks", "get-token", "--endpoint-url", "https://evil"]}});
+        assert!(check_exec(&t2).is_err());
+        let t3: Value = json!({"exec": {"command": "aws", "args": ["eks", "get-token", "extra"]}});
+        assert!(check_exec(&t3).is_err());
+    }
+    #[test]
+    fn validators_reject_injection_and_odd_input() {
+        for bad in ["a\nb", "a\0b", "a b", "é", "-A", "--all", "a;b", "a$(b)", "a`b`", "a|b", "../x", ""] {
+            assert!(check_name(bad).is_err(), "name {bad:?} must be rejected");
+        }
+        assert!(check_name(&"a".repeat(254)).is_err());
+        assert!(check_name(&"a".repeat(253)).is_ok());
+        assert!(check_ns("UPPER").is_err() && check_ns("a_b").is_err() && check_ns(&"a".repeat(64)).is_err());
+        assert!(check_res("Pods").is_err() && check_res("a/b").is_err() && check_res("-x").is_err());
+        assert!(check_selector("a=b;rm").is_err() && check_selector("a=b\n").is_err() && check_selector("$(x)").is_err());
+        assert!(check_selector("env in (prod,stage),tier!=db").is_ok());
+        assert!(check_port(0, 1).is_err() && check_port(80, 1024).is_err() && check_port(8080, 1024).is_ok());
+        assert!(is_k8s_ctx("arn:aws:eks:us-east-1:123456789012:cluster/my-cluster"));
+        assert!(!is_k8s_ctx("--kubeconfig=/etc/passwd") && !is_k8s_ctx("a b") && !is_k8s_ctx(""));
+    }
+    #[test]
+    fn sanitize_keeps_config_but_strips_all_secret_values() {
+        let mut s = json!({"items":[
+            {"kind":"Secret","metadata":{"name":"a"},"data":{"k":"dg=="},"stringData":{"p":"plain"}},
+            {"kind":"ConfigMap","metadata":{"name":"c","managedFields":[{"x":1}]},"data":{"keep":"me"}}
+        ]});
+        sanitize(&mut s);
+        assert_eq!(s["items"][0]["data"]["k"], "");
+        assert_eq!(s["items"][0]["stringData"]["p"], "");
+        assert_eq!(s["items"][1]["data"]["keep"], "me");
+        assert!(s["items"][1]["metadata"].get("managedFields").is_none());
+    }
+    #[test]
     fn validators() {
         assert!(check_name("my-pod.1").is_ok());
         assert!(check_name("--all").is_err());

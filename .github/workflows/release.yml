@@ -20,10 +20,12 @@ concurrency:
 jobs:
   build-macos:
     name: Build universal macOS dmg
-    runs-on: macos-15
+    runs-on: macos-15            # Apple Silicon runner (macos-14 was retired); builds Intel + Apple Silicon (universal)
     timeout-minutes: 60
     permissions:
       contents: write            # needed to create the draft release
+      id-token: write            # build provenance attestation
+      attestations: write
     steps:
       - name: Check out
         uses: actions/checkout@v4
@@ -80,6 +82,13 @@ jobs:
           cp "$DMG" dist/
           ( cd dist && shasum -a 256 *.dmg | tee SHA256SUMS.txt )
           echo "dmg=dist/$(basename "$DMG")" >> "$GITHUB_OUTPUT"
+
+      # Verify later with: gh attestation verify <dmg> -R saurasingh/kubedeck
+      - name: Attest build provenance
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: dist/*.dmg
 
       - name: Upload build artifact (dry runs and tag builds)
         uses: actions/upload-artifact@v4
