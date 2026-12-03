@@ -1,4 +1,8 @@
-// Cost monitoring backend.
+// Cost monitoring backend (multi-cloud).
+//   * Provider-agnostic: OpenCost / Kubecost allocation data is read THROUGH kubectl's API-server
+//     service proxy (`kubectl get --raw /api/v1/namespaces/<ns>/services/<svc>:<port>/proxy/...`),
+//     so no cloud credentials are involved at all and it works on any cluster (cloud or on-prem).
+//   * AWS-only extras below use the local aws CLI (read-only, fixed subcommands).
 //
 // SECURITY: KubeDeck never talks to AWS itself. It runs the user's local `aws` CLI with
 // FIXED, READ-ONLY subcommands only:
@@ -52,6 +56,58 @@ fn flag_val(args: &[String], name: &str) -> Option<String> {
     None
 }
 
+fn valid_svc(s: &str) -> bool {
+    !s.is_empty() && s.len() <= 63 && s.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+}
+
+/// OpenCost / Kubecost allocation via the Kubernetes API-server service proxy (no cloud credentials).
+/// namespace/service/port empty => auto-detect common installs.
+#[tauri::command]
+pub async fn cost_opencost(
+    app: AppHandle, target: Target, namespace: String, service: String, port: String,
+    window: String, aggregate: String,
+) -> Result<Value, String> {
+    blocking(move || {
+        if !["namespace", "controller", "pod", "node"].contains(&aggregate.as_str()) { return Err("invalid aggregate".into()); }
+        let wb = window.as_bytes();
+        if !(wb.len() >= 2 && wb.len() <= 3 && wb[wb.len() - 1] == b'd' && wb[..wb.len() - 1].iter().all(|c| c.is_ascii_digit())) {
+            return Err("window must look like 14d".into());
+        }
+        let (kc, ctx) = resolve(&app, &target)?;
+        let mut cands: Vec<(String, String, String, String)> = vec![];
+        if !namespace.is_empty() || !service.is_empty() || !port.is_empty() {
+            if !valid_svc(&namespace) || !valid_svc(&service) || port.is_empty() || port.len() > 5 || !port.chars().all(|c| c.is_ascii_digit()) {
+                return Err("invalid namespace / service / port".into());
+            }
+            for p in ["/allocation/compute", "/model/allocation"] {
+                cands.push((namespace.clone(), service.clone(), port.clone(), p.to_string()));
+            }
+        } else {
+            for (n, sv, po, pa) in [
+                ("opencost", "opencost", "9003", "/allocation/compute"),
+                ("kubecost", "kubecost-cost-analyzer", "9090", "/model/allocation"),
+                ("opencost", "opencost", "9090", "/model/allocation"),
+            ] {
+                cands.push((n.into(), sv.into(), po.into(), pa.into()));
+            }
+        }
+        let mut errors = vec![];
+        for (n, sv, po, pa) in cands {
+            let url = format!("/api/v1/namespaces/{n}/services/{sv}:{po}/proxy{pa}?window={window}&aggregate={aggregate}&step=1d&accumulate=false");
+            let mut c = kubectl(&kc, &ctx)?;
+            c.args(["get", "--raw", url.as_str(), "--request-timeout=60s"]);
+            match run(c, None).and_then(|o| serde_json::from_str::<Value>(&o).map_err(|e| e.to_string())) {
+                Ok(v) if v.get("data").map_or(false, |d| !d.is_null()) => {
+                    return Ok(json!({ "source": { "namespace": n, "service": sv, "port": po, "path": pa }, "data": v["data"] }));
+                }
+                Ok(v) => errors.push(format!("{n}/{sv}:{po}{pa}: {}", v.get("message").and_then(|m| m.as_str()).unwrap_or("empty response"))),
+                Err(e) => errors.push(format!("{n}/{sv}:{po}{pa}: {}", e.lines().next().unwrap_or(""))),
+            }
+        }
+        Err(format!("OpenCost/Kubecost not reachable:\n{}", errors.join("\n")))
+    }).await
+}
+
 /// Derive AWS profile / region / cluster name from the kubeconfig context (exec plugin args/env, or EKS ARN).
 #[tauri::command]
 pub async fn cost_info(app: AppHandle, target: Target) -> Result<Value, String> {
@@ -79,7 +135,9 @@ pub async fn cost_info(app: AppHandle, target: Target) -> Result<Value, String> 
         profile = profile.filter(|p| valid_profile(p));
         region = region.filter(|r| valid_region(r));
         cluster = cluster.filter(|c| valid_tag(c));
-        Ok(json!({ "profile": profile, "region": region, "cluster": cluster }))
+        let exec_cmd = ex.get("command").and_then(|x| x.as_str()).map(|c| c.rsplit('/').next().unwrap_or(c).to_string());
+        let server = v.pointer("/clusters/0/cluster/server").and_then(|x| x.as_str()).unwrap_or("").to_string();
+        Ok(json!({ "profile": profile, "region": region, "cluster": cluster, "execCommand": exec_cmd, "server": server }))
     }).await
 }
 
@@ -165,6 +223,10 @@ mod tests {
         assert!(valid_tag("eks:cluster-name") && !valid_tag("a b") && !valid_tag(""));
         assert!(valid_date("2026-11-28") && !valid_date("2026/11/28") && !valid_date("2026-11-2x"));
         assert!(valid_itype("m5.large") && !valid_itype("m5 large"));
+    }
+    #[test]
+    fn svc_names() {
+        assert!(valid_svc("kubecost-cost-analyzer") && !valid_svc("a/b") && !valid_svc("Up") && !valid_svc(""));
     }
     #[test]
     fn flags() {
