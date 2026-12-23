@@ -187,6 +187,7 @@ function renderTopbar() {
     }
   }
   tb.append(h('div', { class: 'spacer' }));
+  if (S.cur) tb.append(h('button', { title: 'Open a local terminal pinned to this cluster and namespace', onclick: () => openShell(S.cur, S.ns) }, '⎈ Terminal'));
   const ro = h('div', {
     class: 'switch ' + (S.readOnly ? 'on' : 'off'),
     title: 'Blocks apply / delete / scale / restart / shell while ON',
@@ -222,6 +223,7 @@ function renderCatalog(c) {
         h('div', { class: 'dim' }, cx.kubeconfig),
         cx.blocked ? h('div', { class: 'bad' }, 'Blocked: ' + cx.blocked) : null,
         cx.warnings.map((w) => h('div', { class: 'warn' }, '⚠ ' + w))),
+      h('button', { disabled: !!cx.blocked, title: 'Local terminal pinned to this cluster', onclick: () => openShell(cx, '') }, '⎈ Terminal'),
       h('button', { class: 'primary', disabled: !!cx.blocked, onclick: (e) => connect(cx, e.target) }, 'Connect')));
   }
   if (!S.ctxs.length) c.append(h('div', { class: 'dim' }, 'No contexts found in ~/.kube/config. Add a kubeconfig file or folder below.'));
@@ -472,7 +474,7 @@ function closeTab(id) {
 }
 function renderTabs() {
   const b = $('#dock-tabs'); clear(b);
-  for (const t of dock.tabs) b.append(h('div', { class: 'dtab' + (t.id === dock.active ? ' active' : ''), onclick: () => activateTab(t.id) }, t.title, h('span', { class: 'x', onclick: (e) => { e.stopPropagation(); closeTab(t.id); } }, '✕')));
+  for (const t of dock.tabs) b.append(h('div', { class: 'dtab' + (t.id === dock.active ? ' active' : '') + (t.cls ? ' ' + t.cls : ''), onclick: () => activateTab(t.id) }, t.title, h('span', { class: 'x', onclick: (e) => { e.stopPropagation(); closeTab(t.id); } }, '✕')));
 }
 
 async function openYaml(res, ns, name) {
@@ -522,34 +524,61 @@ function openLogs(kind, ns, name, it) {
   });
 }
 
+// xterm.js view bound to a backend PTY. `open(cols, rows)` starts it and returns the PTY id.
+function xtermPane(pane, tab, toolbar, open) {
+  const box = h('div', { class: 'termbox' });
+  pane.append(h('div', { class: 'toolbar' }, toolbar, h('button', { onclick: () => { stop(); start(); } }, 'Reconnect')), box);
+  const term = new window.Terminal({ fontFamily: 'Menlo, monospace', fontSize: 13, cursorBlink: true, theme: { background: '#000000' } });
+  const fit = window.FitAddon ? new window.FitAddon.FitAddon() : null;
+  if (fit) term.loadAddon(fit);
+  term.open(box);
+  let id = null; let unsubs = [];
+  term.onData((d) => { if (id !== null) invoke('term_write', { id, data: d }).catch(fail); });
+  const doFit = () => { if (fit && tab.pane.offsetParent) { try { fit.fit(); } catch { /* hidden */ } if (id !== null) invoke('term_resize', { id, cols: term.cols, rows: term.rows }).catch(() => {}); } };
+  const ro = new ResizeObserver(doFit); ro.observe(box); tab.onShow = () => setTimeout(() => { doFit(); term.focus(); }, 30);
+  async function start() {
+    doFit();
+    try {
+      id = await open(term.cols, term.rows);
+      unsubs = [
+        subscribe('term', id, (p) => term.write(new Uint8Array(p.data))),
+        subscribe('term-end', id, () => { term.write('\r\n[session closed]\r\n'); id = null; }),
+      ];
+      term.focus();
+    } catch (e) { fail(e); term.write('\r\n' + String(e && e.message ? e.message : e) + '\r\n'); }
+  }
+  function stop() { unsubs.forEach((u) => u()); unsubs = []; if (id !== null) { invoke('term_stop', { id }).catch(() => {}); id = null; } }
+  start();
+  return { term, cleanup: () => { stop(); ro.disconnect(); term.dispose(); } };
+}
+
 function openTerm(ns, pod, it) {
   if (!window.Terminal) return toast('xterm.js missing - run scripts/vendor.sh', true);
   const containers = containersOf(it);
+  const target = tgt();
   addTab('Shell ' + pod, (pane, tab) => {
     const sel = h('select', {}, h('option', { value: '' }, 'default container'), containers.map((c) => h('option', { value: c }, c)));
-    const box = h('div', { class: 'termbox' });
-    pane.append(h('div', { class: 'toolbar' }, sel, h('button', { onclick: () => { stop(); start(); } }, 'Reconnect'), h('span', { class: 'dim' }, 'kubectl exec via your local kubectl')), box);
-    const term = new window.Terminal({ fontFamily: 'Menlo, monospace', fontSize: 13, cursorBlink: true, theme: { background: '#000000' } });
-    const fit = window.FitAddon ? new window.FitAddon.FitAddon() : null;
-    if (fit) term.loadAddon(fit);
-    term.open(box);
-    let id = null; let unsubs = [];
-    term.onData((d) => { if (id !== null) invoke('term_write', { id, data: d }).catch(fail); });
-    const doFit = () => { if (fit && tab.pane.offsetParent) { try { fit.fit(); } catch { /* hidden */ } if (id !== null) invoke('term_resize', { id, cols: term.cols, rows: term.rows }).catch(() => {}); } };
-    const ro = new ResizeObserver(doFit); ro.observe(box); tab.onShow = () => setTimeout(doFit, 30);
-    async function start() {
-      doFit();
-      try {
-        id = await invoke('term_start', { target: tgt(), namespace: ns, pod, container: sel.value || null, cols: term.cols, rows: term.rows });
-        unsubs = [
-          subscribe('term', id, (p) => term.write(new Uint8Array(p.data))),
-          subscribe('term-end', id, () => { term.write('\r\n[session closed]\r\n'); id = null; }),
-        ];
-      } catch (e) { fail(e); term.write('\r\n' + String(e && e.message ? e.message : e) + '\r\n'); }
-    }
-    function stop() { unsubs.forEach((u) => u()); unsubs = []; if (id !== null) { invoke('term_stop', { id }).catch(() => {}); id = null; } }
-    start();
-    return () => { stop(); ro.disconnect(); term.dispose(); };
+    return xtermPane(pane, tab, [sel, h('span', { class: 'dim' }, 'kubectl exec via your local kubectl')],
+      (cols, rows) => invoke('term_start', { target, namespace: ns, pod, container: sel.value || null, cols, rows })).cleanup;
+  });
+}
+
+// Smart terminal: your own local shell with kubectl / helm / k9s pinned to this cluster + namespace.
+const shortCtx = (n) => (/^arn:aws:eks:/.test(n) ? n.slice(n.lastIndexOf('/') + 1) : n);
+const isProd = (n) => /prod|prd/i.test(n);
+function openShell(cx, ns) {
+  if (!window.Terminal) return toast('xterm.js missing - run scripts/vendor.sh', true);
+  const target = { kubeconfig: cx.kubeconfig, context: cx.name };
+  const label = shortCtx(cx.name) + (ns ? ':' + ns : '');
+  addTab('⎈ ' + label, (pane, tab) => {
+    if (isProd(cx.name)) tab.cls = 'prod';
+    const v = xtermPane(pane, tab, [
+      h('b', { class: isProd(cx.name) ? 'bad' : '' }, '⎈ ' + label),
+      h('span', { class: 'dim' }, 'Your local shell. kubectl / helm / k9s are pinned to this cluster; `k` = kubectl. Read-only mode blocks changes here too.'),
+    ], (cols, rows) => invoke('shell_start', { target, namespace: ns || '', cols, rows }));
+    // The shell sets the title to the live context:namespace after every command.
+    v.term.onTitleChange((t) => { if (t && t.length < 120) { tab.title = t; tab.cls = isProd(t) ? 'prod' : ''; renderTabs(); } });
+    return v.cleanup;
   });
 }
 
