@@ -32,16 +32,18 @@ In scope: credential or kubeconfig exposure, command or argument injection throu
 ## Hardening in the code
 - **Zero SDK/HTTP crates.** Rust deps: `tauri`, `serde`, `serde_json`, `portable-pty` (+ their transitive deps). `deny.toml` fails the audit if `reqwest/hyper/openssl/rustls/kube/aws-*` ever appear.
 - **Malicious-kubeconfig defence.** Before running kubectl, the exec plugin is checked against an allow-list: `aws eks get-token` only (no other aws subcommand/flag), `aws-iam-authenticator token`, `kubelogin get-token`, `gke-gcloud-auth-plugin`. Absolute command paths must be in trusted dirs; exec `env` limited to AWS profile/region names (blocks `DYLD_*`, `PATH`, etc.); `auth-provider cmd-path` rejected. Blocked contexts show in red and cannot connect. TLS-verify-off and `proxy-url` clusters show warnings.
-- **No shell, ever.** Every subprocess uses argv arrays. Resource/namespace/name/selector/target/port inputs are strictly validated (no leading `-`, restricted charset).
+- **No shell for app commands.** Every subprocess KubeDeck runs for you uses argv arrays. Resource/namespace/name/selector/target/port inputs are strictly validated (no leading `-`, restricted charset).
 - **Scrubbed environment.** `env_clear()` + fixed `PATH` (`/opt/homebrew/bin:/usr/local/bin:/usr/bin:…`); kubectl/aws are resolved only from those dirs (never CWD or user PATH). `KUBECONFIG` is never inherited – exactly one validated, registered file is passed.
 - **Only registered kubeconfigs** can be targeted (canonical-path check), so a compromised UI cannot point kubectl at arbitrary files.
 - **Read-only default** enforced server-side; port-forwards bind `127.0.0.1` only.
+- **Smart terminal (local shell).** "⎈ Terminal" deliberately opens *your own* login shell (zsh/bash from `/bin`, `/opt/homebrew/bin` or `/usr/local/bin`; environment scrubbed except for basic variables), only after the context has passed the same exec-plugin policy as every other command. Pinning uses a per-tab overlay kubeconfig in a private `0700` directory, removed when the tab closes. The overlay holds only the context name, namespace and cluster/user names: no credentials are copied and your kubeconfig is never written to. In read-only mode the shell still opens, but cluster-changing `kubectl`/`helm` commands are refused and `k9s` runs `--readonly`. This is an accident guard, not a sandbox: you can always call `command kubectl` or a full path.
 - **Webview lock-down.** Strict CSP (no remote scripts/frames/connect, `script-src 'self'`), `freezePrototype`, navigation limited to the bundled UI, capability = `core:event:default` only (no fs/shell/http/opener/dialog). All cluster text is rendered via `textContent` (no `innerHTML`).
 - **Supply chain.** npm: pinned exact versions, `ignore-scripts=true`, `npm audit` + `npm audit signatures`; only 3 xterm files are vendored with SHA-256 pinning. Cargo: `Cargo.lock` committed, `cargo audit`, `cargo deny` (bans + registry allow-list).
 
 ## Honest limitations
 - **No independent security audit.** This project has not been independently audited. CI runs automated checks (cargo audit / cargo deny, npm audit, CodeQL, secret scanning, dependency review) but they do not replace a human review. Treat it accordingly in sensitive environments, and see `docs/SECURITY-TESTING.md` for how to verify the security claims yourself.
 - A malicious or compromised **cluster** can still return hostile data; the UI treats it as text only.
+- The smart terminal is a normal local shell with your user's full rights, just like Terminal.app. Treat it the same way.
 - `kubectl exec`/apply are powerful by nature; read-only mode is a guard rail, not an RBAC substitute. Use least-privilege roles.
 - The exec allow-list is checked immediately before use; a local attacker who can already write your kubeconfig can race it (they could equally edit your shell rc).
 - Ad-hoc signed, not notarised, unless you add a Developer ID.
