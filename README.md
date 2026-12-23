@@ -38,10 +38,11 @@ It gives you the Lens-style workflow (cluster catalog, workload browser, logs, s
 | **Details drawer** | YAML view/edit + apply, describe, delete, scale, rolling restart, cordon/uncordon, secret reveal (explicit click). |
 | **Logs** | Single pod or a whole Deployment/StatefulSet/DaemonSet/Job; container picker, previous logs, follow, search, pause. |
 | **Shell** | `kubectl exec` terminal (xterm.js) per pod/container. |
+| **Smart terminal** | **⎈ Terminal** (on a cluster card or in the top bar) opens your own local shell where `kubectl`, `helm` and `k9s` are pinned to that cluster and namespace, with no `--context` needed and several clusters side by side. A status line and the tab title show the live context, prod is shown in red, and `k` = `kubectl`. Your kubeconfig is never modified. |
 | **Port-forward** | Loopback-only (`127.0.0.1`), one tab per forward. |
 | **Cost** | Daily / monthly / yearly cost, per-service and per-namespace breakdown, node-based estimate. Works on any provider. See [Cost monitoring](#cost-monitoring). |
 | **Optimizer** | Balance score, hot nodes, concentrated workloads, missing requests, over-provisioned requests, OOM risk, consolidation candidates, with copyable fixes. See [Optimizer](#optimizer). |
-| **Read-only mode** | ON by default, enforced in the Rust backend. Blocks apply / delete / scale / restart / cordon / shell until you switch to *Writable* in the top bar. |
+| **Read-only mode** | ON by default, enforced in the Rust backend. Blocks apply / delete / scale / restart / cordon / shell until you switch to *Writable* in the top bar. In smart terminals it blocks cluster-changing `kubectl` / `helm` commands. |
 | **AWS SSO login** | Button on the Clusters page that runs your local `aws sso login --profile …`. |
 
 Not included (Lens Plus features): AI agent, Argo CD/Flux views, extensions marketplace, split-screen windows.
