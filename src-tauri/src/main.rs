@@ -11,6 +11,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod cost;
+mod shell;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -53,6 +54,15 @@ struct Term {
     master: Box<dyn portable_pty::MasterPty + Send>,
     writer: Box<dyn Write + Send>,
     child: Box<dyn portable_pty::Child + Send + Sync>,
+    /// Session dir of a local smart terminal (None for `kubectl exec` into a pod).
+    dir: Option<PathBuf>,
+}
+
+impl Term {
+    fn close(mut self) {
+        let _ = self.child.kill();
+        if let Some(d) = self.dir.take() { let _ = std::fs::remove_dir_all(d); }
+    }
 }
 
 struct Inner {
@@ -484,15 +494,17 @@ struct Target {
 
 /// Validate target against known kubeconfig files and the exec allow-list.
 fn resolve(app: &AppHandle, t: &Target) -> Result<(PathBuf, String), String> {
+    resolve_info(app, t).map(|(kc, ci)| (kc, ci.name))
+}
+fn resolve_info(app: &AppHandle, t: &Target) -> Result<(PathBuf, CtxInfo), String> {
     if !is_k8s_ctx(&t.context) { return Err("invalid context name".into()); }
     let want = std::fs::canonicalize(&t.kubeconfig).map_err(|e| e.to_string())?;
     if !kubeconfig_files(app).contains(&want) {
         return Err("kubeconfig is not one of the registered files".into());
     }
-    let infos = analyse(&want)?;
-    let ci = infos.iter().find(|c| c.name == t.context).ok_or("context not found in kubeconfig")?;
+    let ci = analyse(&want)?.into_iter().find(|c| c.name == t.context).ok_or("context not found in kubeconfig")?;
     if let Some(b) = &ci.blocked { return Err(format!("blocked by policy: {b}")); }
-    Ok((want, t.context.clone()))
+    Ok((want, ci))
 }
 
 fn ns_list(c: &mut Command, ns: &str) {
@@ -605,6 +617,10 @@ async fn aws_sso_login(profile: String) -> Result<String, String> {
 #[tauri::command]
 fn set_read_only(state: State<'_, St>, value: bool) {
     state.read_only.store(value, Ordering::SeqCst);
+    // Smart terminals pick this up live (their kubectl/helm guard checks a flag file).
+    for t in state.terms.lock().unwrap_or_else(|e| e.into_inner()).values() {
+        if let Some(d) = &t.dir { let _ = shell::set_ro(d, value); }
+    }
 }
 
 // ───────────────────────────── commands: read ─────────────────────────────
@@ -867,35 +883,92 @@ async fn term_start(
 
         let child = pair.slave.spawn_command(cmd).map_err(|e| e.to_string())?;
         drop(pair.slave);
-        let mut reader = pair.master.try_clone_reader().map_err(|e| e.to_string())?;
+        let reader = pair.master.try_clone_reader().map_err(|e| e.to_string())?;
         let writer = pair.master.take_writer().map_err(|e| e.to_string())?;
         let id = next_id(&st);
         st.terms.lock().unwrap_or_else(|e| e.into_inner())
-            .insert(id, Term { master: pair.master, writer, child });
+            .insert(id, Term { master: pair.master, writer, child, dir: None });
 
-        let st2 = st.clone();
-        std::thread::spawn(move || {
-            let mut buf = [0u8; 8192];
-            loop {
-                match reader.read(&mut buf) {
-                    Ok(0) | Err(_) => break,
-                    Ok(n) => { let _ = app.emit("term", json!({ "id": id, "data": buf[..n].to_vec() })); }
-                }
+        pump_term(app, st, id, reader);
+        Ok(id)
+    }).await
+}
+
+/// Forward PTY output to the UI; on EOF drop the terminal (and its session dir).
+fn pump_term(app: AppHandle, st: St, id: u64, mut reader: Box<dyn Read + Send>) {
+    std::thread::spawn(move || {
+        let mut buf = [0u8; 8192];
+        loop {
+            match reader.read(&mut buf) {
+                Ok(0) | Err(_) => break,
+                Ok(n) => { let _ = app.emit("term", json!({ "id": id, "data": buf[..n].to_vec() })); }
             }
-            if let Some(mut t) = st2.terms.lock().unwrap_or_else(|e| e.into_inner()).remove(&id) {
-                let _ = t.child.kill();
+        }
+        let t = st.terms.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
+        if let Some(t) = t { t.close(); }
+        let _ = app.emit("term-end", json!({ "id": id }));
+    });
+}
+
+/// Smart terminal: the user's own login shell, pinned to one cluster (see shell.rs).
+/// Not gated by read-only mode - it is a local shell - but its kubectl/helm/k9s are.
+#[tauri::command]
+async fn shell_start(
+    app: AppHandle, state: State<'_, St>, target: Target, namespace: String, cols: u16, rows: u16,
+) -> Result<u64, String> {
+    let st = state.inner().clone();
+    blocking(move || {
+        check_ns(&namespace)?;
+        let (kc, ci) = resolve_info(&app, &target)?;
+        let ns = if namespace.is_empty() { ci.namespace.clone() } else { namespace };
+        let id = next_id(&st);
+        let base = app.path().app_cache_dir().unwrap_or_else(|_| std::env::temp_dir());
+        std::fs::create_dir_all(&base).map_err(|e| e.to_string())?;
+        let dir = shell::make_session(
+            &base, id, &shell::overlay(&ci.name, &ci.cluster, &ci.user, &ns), st.read_only.load(Ordering::SeqCst),
+        )?;
+        let started = (|| -> Result<_, String> {
+            let (sh, zsh) = shell::pick_shell(std::env::var("SHELL").ok().as_deref());
+            let pair = portable_pty::native_pty_system()
+                .openpty(portable_pty::PtySize { rows: rows.max(2), cols: cols.max(10), pixel_width: 0, pixel_height: 0 })
+                .map_err(|e| e.to_string())?;
+            let mut cmd = portable_pty::CommandBuilder::new(&sh);
+            cmd.args(shell::shell_args(&dir, zsh));
+            for (k, _) in std::env::vars() {
+                if !ENV_PASS.contains(&k.as_str()) && !shell::SHELL_ENV_PASS.contains(&k.as_str()) { cmd.env_remove(&k); }
             }
-            let _ = app.emit("term-end", json!({ "id": id }));
-        });
+            let kubeconfig = std::env::join_paths([dir.join("kubeconfig.json"), kc.clone()]).map_err(|e| e.to_string())?;
+            cmd.env("PATH", FIXED_PATH); // the login shell's own profile extends it as usual
+            cmd.env("TERM", "xterm-256color");
+            cmd.env("COLORTERM", "truecolor");
+            cmd.env("SHELL", &sh);
+            cmd.env("KD_DIR", &dir);
+            cmd.env("KD_KUBECONFIG", &kubeconfig);
+            cmd.env("KUBECONFIG", &kubeconfig);
+            if zsh { cmd.env("ZDOTDIR", &dir); }
+            if let Ok(h) = home() { cmd.cwd(h); }
+            let child = pair.slave.spawn_command(cmd).map_err(|e| e.to_string())?;
+            drop(pair.slave);
+            let reader = pair.master.try_clone_reader().map_err(|e| e.to_string())?;
+            let writer = pair.master.take_writer().map_err(|e| e.to_string())?;
+            Ok((pair.master, writer, child, reader))
+        })();
+        let (master, writer, child, reader) = match started {
+            Ok(x) => x,
+            Err(e) => { let _ = std::fs::remove_dir_all(&dir); return Err(e); }
+        };
+        st.terms.lock().unwrap_or_else(|e| e.into_inner())
+            .insert(id, Term { master, writer, child, dir: Some(dir) });
+        pump_term(app, st, id, reader);
         Ok(id)
     }).await
 }
 
 #[tauri::command]
 fn term_write(state: State<'_, St>, id: u64, data: String) -> Result<(), String> {
-    ensure_writable(&state)?;
     let mut g = state.terms.lock().unwrap_or_else(|e| e.into_inner());
     let t = g.get_mut(&id).ok_or("terminal closed")?;
+    if t.dir.is_none() { ensure_writable(&state)?; } // pod shells; smart terminals guard per command
     t.writer.write_all(data.as_bytes()).map_err(|e| e.to_string())
 }
 
@@ -913,7 +986,7 @@ fn term_resize(state: State<'_, St>, id: u64, cols: u16, rows: u16) -> Result<()
 #[tauri::command]
 fn term_stop(state: State<'_, St>, id: u64) {
     let t = state.terms.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
-    if let Some(mut t) = t { let _ = t.child.kill(); }
+    if let Some(t) = t { t.close(); }
 }
 
 // ───────────────────────────── main ─────────────────────────────
@@ -936,7 +1009,7 @@ fn main() {
             tool_status, list_contexts, add_kubeconfig_path, remove_kubeconfig_path, list_saved_paths,
             aws_sso_login, set_read_only, kcheck, kget, kyaml, kdescribe, ksecret, ktop,
             kapply, kdelete, kscale, krestart, kcordon,
-            logs_start, pf_start, stream_stop, term_start, term_write, term_resize, term_stop
+            logs_start, pf_start, stream_stop, term_start, shell_start, term_write, term_resize, term_stop
         ])
         .build(tauri::generate_context!())
         .expect("failed to build KubeDeck");
@@ -947,8 +1020,8 @@ fn main() {
             for (_, mut c) in st.children.lock().unwrap_or_else(|e| e.into_inner()).drain() {
                 let _ = c.kill();
             }
-            for (_, mut t) in st.terms.lock().unwrap_or_else(|e| e.into_inner()).drain() {
-                let _ = t.child.kill();
+            for (_, t) in st.terms.lock().unwrap_or_else(|e| e.into_inner()).drain() {
+                t.close();
             }
         }
     });
