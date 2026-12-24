@@ -88,7 +88,7 @@ jobs:
           find src-tauri -maxdepth 1 -name '*.json' -newer Cargo.lock ! -name 'tauri.conf.json' -exec cp {} sbom/ \; || true
           npm sbom --sbom-format cyclonedx --package-lock-only > sbom/npm.cdx.json
           ls -la sbom
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: sbom
           path: sbom/*
